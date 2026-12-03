@@ -1,0 +1,132 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Розовый сад — 3D-букет</title><style>
+*{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden;background:#080a0b;color:#e8d8df;font-family:system-ui,sans-serif}canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}canvas:active{cursor:grabbing}header{position:fixed;top:28px;left:30px;pointer-events:none}header p{font-size:9px;letter-spacing:.28em;color:#ad8e9f;margin:0 0 9px}h1{font:italic 26px Georgia,serif;margin:0;font-weight:normal}.controls{position:fixed;bottom:25px;left:50%;transform:translateX(-50%);display:flex;gap:7px}button{border:1px solid #ffffff22;border-radius:28px;background:#171219c9;color:#e8d8df;font:12px system-ui;padding:11px 14px;cursor:pointer;backdrop-filter:blur(12px)}button:hover{background:#402536}button:focus-visible{outline:2px solid pink}.hint{position:fixed;bottom:76px;width:100%;text-align:center;font-size:10px;color:#9c8e96;pointer-events:none}#status{position:fixed;inset:45% 20px auto;text-align:center;color:#e3bccc;pointer-events:none}@media(max-width:600px){header{top:20px;left:20px}h1{font-size:22px}.controls{bottom:18px}.hint{bottom:66px}}
+</style></head><body><canvas id="gl" aria-label="Трёхмерный букет розовых роз, гортензий и кремовых гвоздик в плетёной корзине"></canvas><header><p>ЭТЮД ПО ФОТОГРАФИИ · WEBGL</p><h1>Розовый сад</h1></header><div id="status">Собираю букет…</div><div class="hint">Потяни, чтобы повернуть · колесо — приблизить</div><div class="controls"><button id="pause">Пауза</button><button id="reset">Ракурс</button><button id="save">Сохранить</button></div><script>
+const TAU = Math.PI * 2;
+const cv = document.getElementById('gl');
+const gl = cv.getContext('webgl', { antialias: true, alpha: false, preserveDrawingBuffer: true });
+
+if(!gl){document.getElementById('status').textContent='Для просмотра нужен браузер с поддержкой WebGL.';throw Error('WebGL unavailable')}
+let _s = 20261110;
+function rand() { _s = (_s * 1664525 + 1013904223) >>> 0; return _s / 4294967296; }
+const rnd = (a, b) => a + rand() * (b - a);
+const clamp = (x, a = 0, b = 1) => x < a ? a : x > b ? b : x;
+const smooth = (a, b, x) => { x = clamp((x - a) / (b - a)); return x * x * (3 - 2 * x); };
+const mix3 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+const norm = v => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const LIGHT = norm([-0.35, 0.55, 0.78]);
+
+const PTS = [], HAIR = [], CONN = [];
+const surfSamples = [];               
+function put(arr, p, c, v, seed, flag) { arr.push(p[0], p[1], p[2], c[0], c[1], c[2], v[0], v[1], v[2], seed, flag); }
+
+function frame(center, axis) {
+  const Z = norm(axis);
+  let X = cross([0, 1, 0], Z); if (Math.hypot(...X) < 1e-3) X = [1, 0, 0]; X = norm(X);
+  const Y = cross(Z, X);
+  return {
+    pt: p => [center[0] + X[0] * p[0] + Y[0] * p[1] + Z[0] * p[2], center[1] + X[1] * p[0] + Y[1] * p[1] + Z[1] * p[2], center[2] + X[2] * p[0] + Y[2] * p[1] + Z[2] * p[2]],
+    dir: p => [X[0] * p[0] + Y[0] * p[1] + Z[0] * p[2], X[1] * p[0] + Y[1] * p[1] + Z[1] * p[2], X[2] * p[0] + Y[2] * p[1] + Z[2] * p[2]],
+  };
+}
+
+
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+const sub=(a,b)=>a.map((x,i)=>x-b[i]);
+const add=(a,b)=>a.map((x,i)=>x+b[i]);
+const mul=(a,s)=>a.map(x=>x*s);
+function grain(p,c,n,brightness=1){let lit=.34+.66*Math.abs(dot(n,LIGHT));let sh=lit*rnd(.86,1.12)*brightness;put(PTS,p,c.map(x=>clamp(x*sh)),[0,0,0],rand(),0)}
+function surface(fr,fn,color,count,edge=0){
+ for(let k=0;k<count;k++){let u=rnd(.001,.998),v=rnd(-.998,.998),p=fn(u,v);let n=norm(cross(sub(fn(u+.001,v),p),sub(fn(u,v+.001),p)));let c=typeof color==='function'?color(u,v):color;grain(fr.pt(p),c,fr.dir(n))}
+ for(let side of [-1,1])for(let k=0;k<edge;k++){let u=rand(),a=fr.pt(fn(u,side)),b=fr.pt(fn(Math.min(1,u+.007),side));let c=[.95,.66,.77];put(HAIR,a,c,[0,0,0],0,0);put(HAIR,b,c,[0,0,0],0,0)}
+}
+function tube(at,r,color,count){for(let k=0;k<count;k++){let t=rand(),p=at(t),n=norm(sub(at(Math.min(1,t+.001)),at(Math.max(0,t-.001))));let x=norm(cross(n,Math.abs(n[1])>.9?[1,0,0]:[0,1,0])),y=cross(n,x),a=rand()*TAU,rad=typeof r==='function'?r(t):r;let normal=add(mul(x,Math.cos(a)),mul(y,Math.sin(a)));grain(add(p,mul(normal,rad)),color,normal)}}
+function stem(a,b,r=.018){tube(t=>[a[0]*(1-t)+b[0]*t+.06*Math.sin(t*Math.PI),a[1]*(1-t)+b[1]*t,a[2]*(1-t)+b[2]*t],r,[.18,.32,.09],500)}
+function leaf(center,axis,L,W){let fr=frame(center,axis);surface(fr,(u,v)=>[v*W*Math.sin(Math.PI*u),L*u,.1*Math.sin(Math.PI*u)-.09*v*v],(u,v)=>mix3([.035,.14,.065],[.20,.34,.13],.5+.3*v),1100);tube(t=>fr.pt([0,L*t,.1*Math.sin(Math.PI*t)]),.004,[.4,.5,.22],150)}
+function rose(center,axis,size){let fr=frame(center,axis),phase=rand()*TAU;
+ for(let layer=0;layer<7;layer++){let outer=1-layer/7,n=layer<2?5:layer<4?7:5,rad=size*(.19+.81*outer);for(let j=0;j<n;j++){let a=phase+j*TAU/n+layer*2.39,tw=rnd(-.12,.12);let fn=(u,v)=>{let width=(Math.PI/n)*1.35*Math.pow(Math.sin(u*Math.PI*.5),.7);let theta=a+v*width+tw*u;let rr=rad*(.20+.80*Math.sin(u*Math.PI*.53))+.025*Math.sin(v*5+u*4)*u;rr*=1-.17*outer*v*v;let z=size*(.06+.71*(1-outer*.38)*u+.30*Math.sin(u*Math.PI)*outer-.18*outer*Math.pow(u,8))-.06*size*v*v*u;z+=size*.045*Math.sin(v*7+j)*Math.pow(u,5);return [rr*Math.cos(theta),rr*Math.sin(theta),z]};surface(fr,fn,(u,v)=>{let c=mix3([.62,.035,.22],[1,.30,.57],.25+.7*u);return mix3(c,[1,.53,.68],Math.pow(Math.abs(v),6)*.2)},700,14)}}
+ // Tight spiral in the heart of the rose.
+ tube(t=>fr.pt([size*.1*(1-t)*Math.cos(t*TAU*3),size*.1*(1-t)*Math.sin(t*TAU*3),size*(.58+.08*t)]),size*.018,[.79,.08,.32],500);
+}
+function carnation(center,axis,size){let fr=frame(center,axis);for(let j=0;j<42;j++){let a=j*2.399,r=size*Math.sqrt((j+1)/42),phase=rand()*TAU;surface(fr,(u,v)=>{let theta=a+v*.35*Math.sin(u*Math.PI*.5),rr=r*(.15+.85*u);let z=size*(.6*Math.sin(u*2.6)+.22*(1-r/size)) +size*.12*Math.sin(v*17+phase+u*15)*u*u;return [rr*Math.cos(theta),rr*Math.sin(theta),z]},(u,v)=>mix3([.79,.68,.43],[1,.97,.85],.45+.55*u),140)}}
+function hydrangea(center,size){for(let j=0;j<92;j++){let z=rnd(-.3,1),theta=rand()*TAU,n=[Math.sqrt(1-z*z)*Math.cos(theta),Math.sqrt(1-z*z)*Math.sin(theta),z],p=add(center,mul(n,size*rnd(.84,1)));let fr=frame(p,n),h=rnd(.065,.105);for(let k=0;k<4;k++){let a=k*TAU/4;surface(fr,(u,v)=>{let r=h*u,w=h*.48*Math.sin(u*Math.PI)*v;return [Math.cos(a)*r-Math.sin(a)*w,Math.sin(a)*r+Math.cos(a)*w,.025*Math.sin(Math.PI*u)-.01*v*v]},(u,v)=>mix3([.66,.32,.43],[1,.71,.74],u*.7+Math.abs(v)*.18),65)}grain(p,[.76,.62,.39],n)}}
+function cosmos(center,axis,size){let fr=frame(center,axis);for(let k=0;k<7;k++){let a=k*TAU/7;surface(fr,(u,v)=>{let r=size*u,w=size*.36*Math.sin(Math.PI*u*.9)*v;return [r*Math.cos(a)-w*Math.sin(a),r*Math.sin(a)+w*Math.cos(a),size*.22*(u*u+v*v)]},(u,v)=>mix3([.66,.72,.23],[1,1,.76],u*.8+.15),260)}for(let k=0;k<160;k++){let a=rand()*TAU,r=rand()*size*.17;grain(fr.pt([r*Math.cos(a),r*Math.sin(a),.02]),[.79,.62,.12],[0,0,1])}}
+function basket(){
+ for(let row=0;row<47;row++){let y=-2.03+row*.0155;for(let strand=0;strand<3;strand++){tube(t=>{let a=t*TAU,r=.62+(y+2.03)*.22+.008*Math.sin(a*45+row*Math.PI);return [r*Math.cos(a),y+strand*.004+.007*Math.sin(a*45+strand*2),-.16+r*.66*Math.sin(a)]},.009,[.46+strand*.065,.32+strand*.055,.17+strand*.035],650)}}
+ for(let j=0;j<45;j++){let a=j*TAU/45;tube(t=>{let y=-2.03+.73*t,r=.62+t*.16;return [r*Math.cos(a),y,-.16+r*.66*Math.sin(a)]},.012,[.47,.33,.19],140)}
+ for(let j=0;j<3;j++)tube(t=>[.79*Math.cos(t*TAU),-1.30+j*.014,-.16+.52*Math.sin(t*TAU)],.018,[.64,.47,.27],1000);
+ // Draped silk ribbon and bow, all positioned in 3D.
+ const fr=frame([-.40,-1.42,.43],[0,0,1]);
+ surface(fr,(u,v)=>[-.09*Math.sin(u*5)+v*.085,-u*1.02,.08+Math.sin(u*6)*.055+v*v*.025],[.9,.36,.52],6500);
+ for(let side of [-1,1])surface(fr,(u,v)=>[side*.24*Math.sin(u*Math.PI),.13*Math.sin(u*TAU)+v*.065,.1+.13*Math.sin(u*Math.PI)],(u,v)=>mix3([.56,.16,.31],[1,.57,.66],(v+1)/2),2200);
+}
+function buildScene(){
+ basket();
+ // Back foliage creates a fuller silhouette behind the flowers.
+ for(let k=0;k<21;k++){let a=rand()*TAU,y=rnd(-1.2,1.3),x=rnd(-1.12,1.12);leaf([x,y,-.38],[rnd(-.4,.4),rnd(-.2,.5),1],rnd(.22,.48),rnd(.08,.16))}
+ const roses=[[-.80,1.50,-.02,.43,-.25],[.72,1.48,-.13,.42,.2],[.15,.52,.12,.41,-.1],[1.00,.35,-.03,.43,.5],[-.64,.20,.53,.52,-.15],[.68,-.03,.66,.52,.12],[-1.16,-.56,.20,.46,-.5],[-.48,-.96,.61,.43,-.2],[.94,-.94,.39,.52,.3]];
+ for(let [x,y,z,s,tilt] of roses){stem([0,-1.45,-.2],[x,y,z]);rose([x,y,z],[tilt,.10,1],s)}
+ hydrangea([-.99,.72,.02],.47);hydrangea([.23,-.88,.09],.51);hydrangea([-.03,-1.17,.1],.36);
+ for(let [x,y,z,s] of [[-1.35,.20,.30,.24],[-.18,.72,.35,.22],[.10,-.11,.76,.22],[-.93,-.40,.68,.22],[.16,-1.23,.66,.24],[1.30,.10,.10,.20],[1.17,1.10,-.15,.21],[-.89,-1.20,.39,.18]]){stem([0,-1.4,-.3],[x,y,z]);carnation([x,y,z],[x*.2,.1,1],s)}
+ for(let [x,y,z,s] of [[.23,1.14,.38,.26],[.77,.65,.55,.28],[-.03,-.44,.75,.22],[.13,-.80,.90,.22]]){stem([.10,-.8,.1],[x,y,z],.008);cosmos([x,y,z],[.1,.1,1],s)}
+ // Lavender anthurium at the right edge.
+ let fr=frame([1.12,-.47,.05],[.5,.1,1]);surface(fr,(u,v)=>{let w=.36*Math.sin(Math.PI*u)*v;return [w+.36*u,.64*u,.12*Math.sin(Math.PI*u)-.12*v*v]},(u,v)=>mix3([.39,.20,.38],[.80,.49,.71],.5+.28*v+.15*Math.sin(u*45)),6000);tube(t=>fr.pt([.22*t,.43*t,.04+.12*t]),.027,[.55,.48,.18],600);
+ // Airy green vines and tall white flower spikes.
+ for(let j=0;j<7;j++){let base=[rnd(-.9,.9),rnd(.4,1),-.3],side=j%2?1:-1;let at=t=>[base[0]+side*(.3*t+.18*Math.sin(t*9)),base[1]+t*.95,base[2]+.12*Math.sin(t*8)];tube(at,.006,[.30,.45,.10],1100);for(let k=1;k<8;k++){let p=at(k/8);leaf(p,[.2,.1,1],.07,.021)}}
+ for(let [x,y,h,tilt] of [[-.52,1.25,.92,-.16],[-1.22,.62,.57,-.32]]){let at=t=>[x+tilt*t,y+h*t,-.3];tube(at,.014,[.31,.38,.16],600);for(let k=0;k<28;k++){let t=k/28,p=at(t),a=k*2.4;p[0]+=.06*Math.cos(a);p[2]+=.06*Math.sin(a);cosmos(p,[Math.cos(a),.2,Math.sin(a)],.04*(1-t*.55))}}
+}
+buildScene();
+const VS = `
+attribute vec3 aPos, aCol, aVec; attribute vec2 aSF;
+uniform mat3 uR; uniform float uT, uF, uAsp, uPs, uAlpha, uBias, uHair;
+varying vec4 vC;
+vec3 flow(vec3 p, float t){
+  return vec3(
+    sin(p.y*1.9 + t*0.55) + 0.6*sin(p.z*3.1 + p.x*1.3 + t*0.37),
+    sin(p.x*2.2 + t*0.47 + 1.7) + 0.6*sin(p.z*2.7 - t*0.41 + p.y*0.9),
+    sin(p.x*2.9 + p.y*1.1 + t*0.43) + 0.6*sin(p.y*2.5 - t*0.52));
+}
+void main(){
+  float s = aSF.x, tip = aSF.y;
+  vec3 p = aPos;
+  p += 0.009 * flow(p, uT);                                   // slow breathing wobble
+  p += 0.002 * flow(p*3.7 + 4.0, uT*1.9);                     // finer ripple over the surface
+  p += 0.0007 * vec3(sin(uT*2.3 + s*90.0), cos(uT*2.9 + s*70.0), sin(uT*1.7 + s*50.0));  // grain shimmer
+  vec3 hv = aVec * uHair * (0.7 + 0.5*sin(uT*1.4 + s*40.0));
+  hv += length(aVec) * 0.4 * vec3(sin(uT*2.1 + s*61.0), cos(uT*1.7 + s*47.0), sin(uT*1.3 + s*29.0));
+  p += tip * hv;
+  vec3 q = uR * p;
+  float w = 6.0 - q.z;
+  gl_Position = vec4(q.x*uF/uAsp, (q.y + 0.22)*uF, (-q.z*0.15 - uBias)*w, w);
+  gl_PointSize = uPs * 6.0 / w;
+  vC = vec4(aCol, uAlpha * (1.0 - 0.45*tip));
+}`;
+const FS = `precision mediump float; varying vec4 vC; void main(){ gl_FragColor = vC; }`;
+function sh(type, src) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; }
+const prog = gl.createProgram();
+gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS));
+gl.linkProgram(prog); if(!gl.getProgramParameter(prog,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(prog)); gl.useProgram(prog);
+const loc = {}; for (const n of ['aPos', 'aCol', 'aVec', 'aSF']) loc[n] = gl.getAttribLocation(prog, n);
+const U = {}; for (const n of ['uR', 'uT', 'uF', 'uAsp', 'uPs', 'uAlpha', 'uBias', 'uHair']) U[n] = gl.getUniformLocation(prog, n);
+
+function buf(arr) { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(arr), gl.STATIC_DRAW); return { b, n: arr.length / 11 }; }
+const B = { pts: buf(PTS), hair: buf(HAIR), conn: buf(CONN) };
+function bind(o) {
+  gl.bindBuffer(gl.ARRAY_BUFFER, o.b); const S = 44;
+  gl.enableVertexAttribArray(loc.aPos); gl.vertexAttribPointer(loc.aPos, 3, gl.FLOAT, false, S, 0);
+  gl.enableVertexAttribArray(loc.aCol); gl.vertexAttribPointer(loc.aCol, 3, gl.FLOAT, false, S, 12);
+  gl.enableVertexAttribArray(loc.aVec); gl.vertexAttribPointer(loc.aVec, 3, gl.FLOAT, false, S, 24);
+  gl.enableVertexAttribArray(loc.aSF); gl.vertexAttribPointer(loc.aSF, 2, gl.FLOAT, false, S, 36);
+}
+
+
+let W,H,DPR;function resize(){DPR=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;cv.width=W*DPR;cv.height=H*DPR;gl.viewport(0,0,cv.width,cv.height)}addEventListener('resize',resize);resize();
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;let paused=reduce,t=0,last=performance.now(),yaw=0,pitch=0,tyaw=0,tpitch=0,zoom=1,drag=null;
+const pause=document.getElementById('pause');function pauseLabel(){pause.textContent=paused?'Продолжить':'Пауза';pause.setAttribute('aria-pressed',String(paused))}pauseLabel();pause.onclick=()=>{paused=!paused;pauseLabel()};document.getElementById('reset').onclick=()=>{tyaw=0;tpitch=0;zoom=1};
+cv.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY};cv.setPointerCapture(e.pointerId)});cv.addEventListener('pointermove',e=>{if(!drag)return;tyaw+=(e.clientX-drag.x)*.007;tpitch=clamp(tpitch+(e.clientY-drag.y)*.005,-.9,.9);drag={x:e.clientX,y:e.clientY}});cv.addEventListener('pointerup',()=>drag=null);cv.addEventListener('pointercancel',()=>drag=null);cv.addEventListener('wheel',e=>{e.preventDefault();zoom=clamp(zoom*Math.exp(-e.deltaY*.001),.6,1.8)},{passive:false});
+addEventListener('keydown',e=>{if(e.code==='Space'&&e.target===document.body){e.preventDefault();paused=!paused;pauseLabel()}});
+document.getElementById('save').onclick=()=>cv.toBlob(blob=>{if(!blob)return;let url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='pink-bouquet.png';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)});
+function frameLoop(now){let dt=Math.min(.05,(now-last)/1000);last=now;if(!paused)t+=dt;yaw+=(tyaw-yaw)*.08;pitch+=(tpitch-pitch)*.08;const ay=yaw+(reduce?0:Math.sin(t*.19)*.065),ax=pitch;const cy=Math.cos(ay),sy=Math.sin(ay),cx=Math.cos(ax),sx=Math.sin(ax);const R=[cy,sx*sy,-cx*sy,0,cx,sx,sy,-sx*cy,cx*cy],asp=cv.width/cv.height;
+gl.depthMask(true);gl.clearColor(.025,.03,.032,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.uniformMatrix3fv(U.uR,false,R);gl.uniform1f(U.uT,t);gl.uniform1f(U.uAsp,asp);gl.uniform1f(U.uF,Math.min(2.13,6*asp/2.15)*zoom);gl.uniform1f(U.uPs,Math.max(1.5,Math.min(cv.height,cv.width*1.2)/900*2.3)*Math.sqrt(zoom));gl.uniform1f(U.uHair,0);gl.disable(gl.BLEND);gl.depthMask(true);gl.uniform1f(U.uAlpha,1);gl.uniform1f(U.uBias,0);bind(B.pts);gl.drawArrays(gl.POINTS,0,B.pts.n);gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false);gl.uniform1f(U.uAlpha,.20);gl.uniform1f(U.uBias,.001);bind(B.hair);gl.drawArrays(gl.LINES,0,B.hair.n);requestAnimationFrame(frameLoop)}
+document.getElementById('status').hidden=true;requestAnimationFrame(frameLoop);
+</script></body></html>
